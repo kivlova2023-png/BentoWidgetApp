@@ -1,12 +1,19 @@
 package com.example.bentowidget
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.cornerRadius
@@ -18,6 +25,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -30,6 +38,7 @@ data class WidgetState(
     val powerGroup: String = "2.1",
     val hasPower: Boolean = true,
     val nextPowerChange: String = "відкл. о 14:00",
+    // Масив на 24 години: true = світло є, false = відключення
     val powerSchedule24h: List<Boolean> = List(24) { hour ->
         hour !in 4..6 && hour !in 14..16 && hour !in 21..22
     },
@@ -46,14 +55,62 @@ data class WidgetState(
 class BentoWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val state = WidgetState()
+        val calendar = Calendar.getInstance()
+        val currentMinuteOfDay = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
+        val timelineBitmap = createPowerTimelineBitmap(state.powerSchedule24h, currentMinuteOfDay)
+
         provideContent {
-            BentoWidgetContent(state)
+            BentoWidgetContent(state, timelineBitmap)
         }
     }
 }
 
+fun createPowerTimelineBitmap(schedule: List<Boolean>, currentMinuteOfDay: Int): Bitmap {
+    val width = 720
+    val height = 42
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    val cornerRadius = 14f
+    val clipPath = Path().apply {
+        addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), cornerRadius, cornerRadius, Path.Direction.CW)
+    }
+    canvas.save()
+    canvas.clipPath(clipPath)
+
+    val count = if (schedule.isEmpty()) 24 else schedule.size
+    val segmentWidth = width.toFloat() / count
+
+    for (i in 0 until count) {
+        val isOn = schedule.getOrElse(i) { true }
+        paint.color = if (isOn) android.graphics.Color.parseColor("#10B981") else android.graphics.Color.parseColor("#F59E0B")
+        val left = i * segmentWidth
+        val right = left + segmentWidth - 2f
+        canvas.drawRect(left, 0f, right, height.toFloat(), paint)
+    }
+
+    canvas.restore()
+
+    // Білий маркер поточного часу ("зараз")
+    val markerX = (currentMinuteOfDay.coerceIn(0, 1440) / 1440f) * width
+    val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+    }
+    val markerWidth = 8f
+    val markerRect = RectF(
+        (markerX - markerWidth / 2f).coerceIn(0f, width - markerWidth),
+        0f,
+        (markerX + markerWidth / 2f).coerceIn(markerWidth, width.toFloat()),
+        height.toFloat()
+    )
+    canvas.drawRoundRect(markerRect, 4f, 4f, markerPaint)
+
+    return bitmap
+}
+
 @Composable
-fun BentoWidgetContent(state: WidgetState) {
+fun BentoWidgetContent(state: WidgetState, timelineBitmap: Bitmap) {
     val now = Date()
     val timeText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
     val dateText = SimpleDateFormat("EEEE, d MMMM", Locale("uk", "UA")).format(now)
@@ -71,7 +128,6 @@ fun BentoWidgetContent(state: WidgetState) {
             .cornerRadius(28.dp)
             .padding(10.dp),
         verticalAlignment = Alignment.Top
-        
     ) {
         // 1. ВЕРХНЯ ПЛИТКА: Статус тривоги + Локація
         Row(
@@ -170,7 +226,7 @@ fun BentoWidgetContent(state: WidgetState) {
 
         Spacer(modifier = GlanceModifier.height(8.dp))
 
-        // 4. ШИРОКА ПЛИТКА: 24-годинна шкала світла
+        // 4. ШИРОКА ПЛИТКА: 24-годинна шкала світла (Bitmap + білий маркер)
         Column(
             modifier = GlanceModifier
                 .fillMaxWidth()
@@ -202,17 +258,13 @@ fun BentoWidgetContent(state: WidgetState) {
 
             Spacer(modifier = GlanceModifier.height(6.dp))
 
-            Row(modifier = GlanceModifier.fillMaxWidth().height(14.dp)) {
-                state.powerSchedule24h.forEach { isOn ->
-                    Box(
-                        modifier = GlanceModifier
-                            .defaultWeight()
-                            .fillMaxHeight()
-                            .background(if (isOn) Color(0xFF10B981) else Color(0xFFF59E0B))
-                    ) {}
-                    Spacer(modifier = GlanceModifier.width(1.dp))
-                }
-            }
+            Image(
+                provider = ImageProvider(timelineBitmap),
+                contentDescription = "Графік відключення світла на 24 години",
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .height(16.dp)
+            )
 
             Spacer(modifier = GlanceModifier.height(2.dp))
 

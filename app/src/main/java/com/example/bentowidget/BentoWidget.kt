@@ -70,7 +70,8 @@ fun BentoWidgetContent(state: WidgetState) {
             .background(bgMain)
             .cornerRadius(28.dp)
             .padding(10.dp),
-        verticalArrangement = Arrangement.Top
+        verticalAlignment = Alignment.Top
+        
     ) {
         // 1. ВЕРХНЯ ПЛИТКА: Статус тривоги + Локація
         Row(
